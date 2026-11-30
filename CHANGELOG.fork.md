@@ -5,6 +5,10 @@ Changes made in the ehd-themis fork on top of upstream Open WebUI. Upstream's re
 
 ## [Unreleased]
 
+### Fixed
+
+- 🧰 **A workspace model can turn Tool search off: `meta.tool_search: false`, set on the Office pane sub-models.** With `chat.tool_search.enable` on (Admin > Interface, new in 0.13.5), every tool spec over `TOOL_SEARCH_DEFER_THRESHOLD` (all M365 and GitLab MCP tools) is replaced by the built-ins `search_tools` and `call_tool`, which the plain-HTTP tool loop never runs (built-ins stay out of it). They went back to the Office pane as tools it does not have, and the pane looped on « outil inconnu » until its step limit (seen on Hermes 2026-11-30). A model whose `meta.tool_search` is `false` (hermes-word, hermes-excel, hermes-powerpoint, hermes-outlook) now gets the real specs; every other model, in the chat UI, Teams or a pane, keeps Tool search as configured. No UI for the flag: set it in the model's JSON (export/import) or with the hermes-office preset generator. `api_tool_loop.model_opts_out_of_tool_search` / `apply_tool_search_unless_model_opts_out`, one call changed in `process_chat_payload`. Tests in `test_api_tool_loop.py`.
+
 ### Added
 
 - 🔐 **The database can be encrypted at rest, and backups can be encrypted.** `DATABASE_TYPE=sqlite+sqlcipher` now starts the application (upstream's request engine refused such URLs, so it could not run), with the password from `DATABASE_PASSWORD_FILE` or `DATABASE_PASSWORD`. `utils/sqlcipher_tool.py` converts an existing `webui.db` both ways with verification and keeps the original, and `scripts/hermes-backup.sh` writes age-encrypted, rotated backups for a public key. Adds the dependency `sqlcipher3-wheels`. Off by default; uploads, the vector store and logs are not covered. See [docs/ENCRYPTION.fork.md](docs/ENCRYPTION.fork.md).
