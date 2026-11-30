@@ -97,6 +97,30 @@ def server_tool_names(metadata: dict) -> set[str]:
     }
 
 
+def model_opts_out_of_tool_search(model: dict | None) -> bool:
+    """Has this model turned Tool search off (`meta.tool_search: false` on the workspace model)?
+
+    Tool search (`chat.tool_search.enable`) hides the long tool specs (every MCP tool) behind the built-ins
+    `search_tools` and `call_tool`, which only the chat loop runs: the plain-HTTP loop of this module never runs a
+    built-in (NOT_FROM_PLAIN_HTTP), so a caller such as an Office pane gets them back as tools it does not have and
+    never reaches its MCP tools. The pane sub-models (hermes-word, hermes-excel, ...) carry `meta.tool_search: false`;
+    every other model keeps Tool search as configured. Only `false` opts out: a missing key changes nothing.
+    """
+    info = (model or {}).get('info') or {}
+    return (info.get('meta') or {}).get('tool_search') is False
+
+
+async def apply_tool_search_unless_model_opts_out(
+    form_data: dict, metadata: dict, tools_dict: dict, extra_tools, model: dict | None, **kwargs
+) -> set[str]:
+    """`apply_tool_search`, except for a model that opted out (see model_opts_out_of_tool_search): nothing deferred."""
+    if model_opts_out_of_tool_search(model):
+        return set()
+    from open_webui.utils.tool_search import apply_tool_search
+
+    return await apply_tool_search(form_data, metadata, tools_dict, extra_tools, **kwargs)
+
+
 def wants_loop(metadata: dict, event_emitter: Any) -> bool:
     """Does this request take the plain-HTTP loop?
 

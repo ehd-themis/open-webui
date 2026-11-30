@@ -189,7 +189,7 @@ from open_webui.utils.tool_calling import (
     split_tool_calls,
     tool_repetition_error,
 )
-from open_webui.utils.tool_search import apply_tool_search, resolve_tool_call, split_tool_call_batches
+from open_webui.utils.tool_search import resolve_tool_call, split_tool_call_batches
 from open_webui.utils.tools import (
     connect_mcp_server,
     display_file,
@@ -2940,8 +2940,9 @@ async def process_chat_payload(request, form_data, user, metadata, model):
             metadata['tools'] = tools_dict
 
             if metadata.get('params', {}).get('function_calling') != 'legacy':
-                deferred = await apply_tool_search(
-                    form_data, metadata, tools_dict, inlet_filter_tools, extra_params=extra_params
+                # Fork: a model with meta.tool_search false (the Office pane sub-models) keeps the real tool specs.
+                deferred = await api_tool_loop.apply_tool_search_unless_model_opts_out(
+                    form_data, metadata, tools_dict, inlet_filter_tools, model, extra_params=extra_params
                 )
 
                 settings = await Config.get_many(

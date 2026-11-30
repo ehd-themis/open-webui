@@ -428,3 +428,77 @@ async def test_the_loop_closes_the_mcp_clients_when_the_stream_ends(monkeypatch)
     await run(text_turn('ok'), metadata, monkeypatch=monkeypatch)
 
     assert closed == [True, True]
+
+
+# --- Tool search (chat.tool_search.enable) ---
+
+TOOL_SEARCH_ON = {'defer_threshold': 400, 'always_loaded': [], 'defer_builtin_tools': True, 'list_tools': True}
+
+
+def long_mcp_tool(name):
+    """An MCP tool whose spec is over the Tool search threshold (every real M365 / GitLab tool is)."""
+    tool = server_tool(name)
+    tool['spec'] = {**tool['spec'], 'description': 'Lists the mail messages of the signed-in user. ' * 20}
+    return tool
+
+
+@pytest.fixture
+def tool_search_on(monkeypatch):
+    async def config():
+        return dict(TOOL_SEARCH_ON)
+
+    monkeypatch.setattr('open_webui.utils.tool_search.get_tool_search_config', config)
+
+
+def pane_model(tool_search=None):
+    """A workspace model as /api/models serves it: the DB row under `info` (meta, params, base_model_id)."""
+    meta = {'hidden': True} if tool_search is None else {'hidden': True, 'tool_search': tool_search}
+    return {'id': 'hermes-word', 'info': {'id': 'hermes-word', 'base_model_id': 'qwen', 'meta': meta}}
+
+
+def test_only_meta_tool_search_false_opts_a_model_out():
+    assert loop.model_opts_out_of_tool_search(pane_model(False)) is True
+    assert loop.model_opts_out_of_tool_search(pane_model(True)) is False
+    assert loop.model_opts_out_of_tool_search(pane_model()) is False  # key absent: Tool search as configured
+    assert loop.model_opts_out_of_tool_search({'id': 'qwen'}) is False  # a base model has no `info`
+    assert loop.model_opts_out_of_tool_search(None) is False
+    assert loop.model_opts_out_of_tool_search({'id': 'x', 'info': {'meta': None}}) is False
+
+
+@pytest.mark.asyncio
+async def test_with_tool_search_on_an_opted_out_pane_model_gets_the_real_mcp_specs(tool_search_on):
+    tools_dict = {'m365_list-mail-messages': long_mcp_tool('m365_list-mail-messages')}
+    metadata = {'api_tool_mix': True, 'tools': tools_dict}
+    form_data = {'messages': [{'role': 'user', 'content': 'Résume mes mails'}]}
+
+    deferred = await loop.apply_tool_search_unless_model_opts_out(
+        form_data, metadata, tools_dict, None, pane_model(False), extra_params={}
+    )
+
+    assert deferred == set()
+    assert set(tools_dict) == {'m365_list-mail-messages'}
+    assert 'deferred_tools' not in metadata
+    assert form_data['messages'] == [{'role': 'user', 'content': 'Résume mes mails'}]  # no <available_tools> manifest
+    specs, remaining = loop.merge_caller_and_server_tools(
+        [caller('read_paragraphs')], {name: tool for name, tool in tools_dict.items() if name not in deferred}
+    )
+    names = [loop.tool_name_of(s) for s in specs]
+    assert names == ['read_paragraphs', 'm365_list-mail-messages']
+    assert 'search_tools' not in names and 'call_tool' not in names
+    assert loop.server_tool_names({'tools': remaining}) == {'m365_list-mail-messages'}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('model', [pane_model(), {'id': 'qwen'}], ids=['pane-without-flag', 'base-model'])
+async def test_with_tool_search_on_other_models_keep_tool_search_even_from_a_pane(tool_search_on, model):
+    tools_dict = {'m365_list-mail-messages': long_mcp_tool('m365_list-mail-messages')}
+    metadata = {'api_tool_mix': True, 'tools': tools_dict}
+    form_data = {'messages': [{'role': 'user', 'content': 'Résume mes mails'}]}
+
+    deferred = await loop.apply_tool_search_unless_model_opts_out(
+        form_data, metadata, tools_dict, None, model, extra_params={}
+    )
+
+    assert deferred == {'m365_list-mail-messages'}
+    assert {'search_tools', 'call_tool'} <= set(tools_dict)
+    assert '<available_tools>' in json.dumps(form_data['messages'])
