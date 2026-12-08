@@ -4,10 +4,14 @@ Upstream keeps one ``api_key`` row per user. The table already carries ``data``,
 ``expires_at`` and ``last_used_at``, so this module only adds the data-access layer
 for N rows per user: create, list, rotate and delete one key by id, and a throttled
 ``last_used_at`` update. The legacy one-key helpers in ``models/users.py`` are untouched.
+
+Like upstream (since 0.14.0), the ``key`` column holds the SHA-256 digest of the key and
+``data['hint']`` a masked preview; the full key is only known when it is created or rotated.
 """
 
 from __future__ import annotations
 
+import hashlib
 import time
 import uuid
 
@@ -41,8 +45,13 @@ class ApiKeyCreated(ApiKeyInfo):
     key: str
 
 
-def key_preview(key: str) -> str:
-    return f'sk-…{key[-4:]}' if key else ''
+def hash_key(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def key_hint(key: str) -> str:
+    """Masked preview of a key, same format as upstream (first 3 and last 4 characters)."""
+    return f'{key[:3]}…{key[-4:]}'
 
 
 def to_info(row: ApiKeyModel) -> ApiKeyInfo:
@@ -50,7 +59,7 @@ def to_info(row: ApiKeyModel) -> ApiKeyInfo:
     return ApiKeyInfo(
         id=row.id,
         name=data.get('name') or None,
-        key_preview=key_preview(row.key),
+        key_preview=data.get('hint') or '',
         created_at=row.created_at,
         updated_at=row.updated_at,
         last_used_at=row.last_used_at,
@@ -58,8 +67,9 @@ def to_info(row: ApiKeyModel) -> ApiKeyInfo:
     )
 
 
-def to_created(row: ApiKeyModel) -> ApiKeyCreated:
-    return ApiKeyCreated(**to_info(row).model_dump(), key=row.key)
+def to_created(row: ApiKeyModel, key: str) -> ApiKeyCreated:
+    """``key`` is the plaintext secret, known only at creation or rotation."""
+    return ApiKeyCreated(**to_info(row).model_dump(), key=key)
 
 
 class ApiKeysTable:
@@ -95,8 +105,8 @@ class ApiKeysTable:
                 # Millisecond prefix: ids sort in creation order even inside the same second.
                 id=f'key_{int(time.time() * 1000):013x}{uuid.uuid4().hex[:16]}',
                 user_id=user_id,
-                key=key,
-                data={'name': name},
+                key=hash_key(key),
+                data={'name': name, 'hint': key_hint(key)},
                 expires_at=expires_at,
                 last_used_at=None,
                 created_at=now_ts,
@@ -116,15 +126,25 @@ class ApiKeysTable:
     ) -> ApiKeyModel | None:
         """Replace the secret of one key. The old secret stops working at once; id, name and expiry stay."""
         async with get_async_db_context(db) as session:
-            result = await session.execute(
+            row = (
+                (await session.execute(select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user_id)))
+                .scalars()
+                .first()
+            )
+            if row is None:
+                return None
+            await session.execute(
                 update(ApiKey)
                 .where(ApiKey.id == key_id, ApiKey.user_id == user_id)
-                .values(key=new_key, updated_at=int(time.time()), last_used_at=None)
+                .values(
+                    key=hash_key(new_key),
+                    data={**(row.data if isinstance(row.data, dict) else {}), 'hint': key_hint(new_key)},
+                    updated_at=int(time.time()),
+                    last_used_at=None,
+                )
             )
-            if not result.rowcount:
-                await session.rollback()
-                return None
             await session.commit()
+            session.expire_all()
             row = (await session.execute(select(ApiKey).where(ApiKey.id == key_id))).scalars().first()
             return ApiKeyModel.model_validate(row) if row else None
 
@@ -136,6 +156,7 @@ class ApiKeysTable:
 
     async def touch_last_used(self, key: str, db: AsyncSession | None = None) -> None:
         """Record that a key was just used. Best effort: never raises, writes at most once a minute per key."""
+        key = hash_key(key)
         now = time.time()
         last = _last_touch.get(key)
         if last is not None and now - last < LAST_USED_WRITE_INTERVAL_SEC:

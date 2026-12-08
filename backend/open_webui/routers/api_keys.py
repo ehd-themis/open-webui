@@ -93,7 +93,8 @@ async def _create(request: Request, actor, target, form: CreateApiKeyForm, db: A
             detail=f'Too many API keys (maximum {MAX_KEYS_PER_USER}). Delete one first.',
         )
     expires_at = int(time.time()) + form.expires_in_days * 86400 if form.expires_in_days else None
-    row = await ApiKeys.create(target.id, create_api_key(), form.name, expires_at, db=db)
+    key = create_api_key()
+    row = await ApiKeys.create(target.id, key, form.name, expires_at, db=db)
     await publish_event(
         request,
         EVENTS.AUTH_API_KEY_CREATED,
@@ -103,11 +104,12 @@ async def _create(request: Request, actor, target, form: CreateApiKeyForm, db: A
         source=source,
         data={'key_id': row.id, 'name': form.name},
     )
-    return to_created(row)
+    return to_created(row, key)
 
 
 async def _rotate(request: Request, actor, target, key_id: str, db: AsyncSession, source: str):
-    row = await ApiKeys.rotate(target.id, key_id, create_api_key(), db=db)
+    key = create_api_key()
+    row = await ApiKeys.rotate(target.id, key_id, key, db=db)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=ERROR_MESSAGES.API_KEY_NOT_FOUND)
     await publish_event(
@@ -119,7 +121,7 @@ async def _rotate(request: Request, actor, target, key_id: str, db: AsyncSession
         source=source,
         data={'key_id': row.id, 'rotated': True},
     )
-    return to_created(row)
+    return to_created(row, key)
 
 
 async def _delete(request: Request, actor, target, key_id: str, db: AsyncSession, source: str) -> bool:
