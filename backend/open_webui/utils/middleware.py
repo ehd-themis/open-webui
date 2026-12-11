@@ -1180,8 +1180,9 @@ async def process_tool_result(
             tool_result = str(tool_result)
 
     # Keep downloaded files (long base64) out of the stored result; the cut to a length happens when
-    # the model's messages are built, so the full text stays visible in the chat.
-    if isinstance(tool_result, str):
+    # the model's messages are built, so the full text stays visible in the chat. A program calling a
+    # tool (truncate=False) gets the whole result, so it can pass a file on to another tool.
+    if truncate and isinstance(tool_result, str):
         tool_result = replace_base64_blobs(tool_result)
     max_chars = await Config.get('tools.output_max_chars') if truncate else None
     if max_chars and tool_result and len(tool_result) > max_chars:

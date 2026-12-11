@@ -117,3 +117,19 @@ async def test_process_tool_result_replaces_base64_from_an_mcp_tool():
     assert blob not in text
     assert '[binary PNG data, 224 KB, not shown]' in text
     assert files == [] and embeds == []
+
+
+@pytest.mark.asyncio
+async def test_process_tool_result_keeps_base64_for_a_program():
+    # run_program passes truncate=False: a file a tool returns must reach the program whole,
+    # so it can hand it on to another tool.
+    from open_webui.utils.middleware import process_tool_result
+
+    blob = fake_png(224 * 1024)
+    mcp_result = [{'type': 'text', 'text': json.dumps({'message': 'OK!', 'base64': blob})}]
+
+    text, files, embeds = await process_tool_result(
+        None, 'm365_download-bytes', mcp_result, 'mcp', metadata={}, user=None, truncate=False
+    )
+
+    assert blob in text
