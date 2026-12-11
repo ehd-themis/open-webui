@@ -53,6 +53,7 @@
 	import Switch from '$lib/components/common/Switch.svelte';
 	import ChatBubbleOval from '$lib/components/icons/ChatBubbleOval.svelte';
 	import Keyframes from '$lib/components/icons/Keyframes.svelte';
+	import Cog6 from '$lib/components/icons/Cog6.svelte';
 	import TagSelector from '$lib/components/workspace/common/TagSelector.svelte';
 
 	import ModelItem from './ModelItem.svelte';
@@ -149,7 +150,7 @@
 			$settings?.highContrastMode &&
 			(document.activeElement === document.body || contentElement?.contains(document.activeElement))
 		) {
-			document.getElementById(`model-selector-${id}-button`)?.focus();
+			triggerElement?.focus();
 		}
 	};
 
@@ -168,7 +169,7 @@
 				window.setTimeout(focusSearchInput, delay);
 			}
 		} else {
-			document.getElementById(`model-selector-${id}-button`)?.blur();
+			triggerElement?.blur();
 		}
 	};
 
@@ -191,19 +192,20 @@
 		e.preventDefault();
 		e.stopPropagation();
 		show = false;
-		document.getElementById(`model-selector-${id}-button`)?.blur();
+		triggerElement?.blur();
 	};
 
 	const handleKeydown = (e: KeyboardEvent) => {
+		if (e.isComposing || e.keyCode === 229) return;
 		if (show && e.key === 'Escape') {
 			if ((e.target as HTMLElement).closest?.('.model-selector-child-menu')) return;
 			e.preventDefault();
 			e.stopPropagation();
 			show = false;
 			if ($settings?.highContrastMode) {
-				document.getElementById(`model-selector-${id}-button`)?.focus();
+				triggerElement?.focus();
 			} else {
-				document.getElementById(`model-selector-${id}-button`)?.blur();
+				triggerElement?.blur();
 			}
 		}
 	};
@@ -929,7 +931,7 @@
 		on:click={toggleOpen}
 	>
 		<div
-			class="flex w-full min-w-0 text-left px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
+			class="flex w-full min-w-0 text-start px-0.5 bg-transparent {triggerClassName} justify-between {($settings?.highContrastMode ??
 			false)
 				? 'dark:placeholder-base-100 placeholder-base-800'
 				: 'placeholder-base-400'}"
@@ -939,7 +941,7 @@
 		>
 			<span class="min-w-0 flex-1 truncate">{triggerLabel}</span>
 			{#if selectedModel && !compareEnabled}<ModelStateChip model={selectedModel.model} mode="dot" />{/if}
-			<ChevronDown className="ml-1 size-2.5 shrink-0 self-center" strokeWidth="2.5" />
+			<ChevronDown className="ms-1 size-2.5 shrink-0 self-center" strokeWidth="2.5" />
 		</div>
 	</button>
 
@@ -956,7 +958,7 @@
 			>
 				<slot>
 					{#if searchEnabled}
-						<div class="my-0.5 flex ml-2 mr-0.5 h-[1.6875rem] shrink-0 items-center gap-2">
+						<div class="my-0.5 flex ms-2 me-0.5 h-[1.6875rem] shrink-0 items-center gap-2">
 							<Search className=" size-3.5 shrink-0" strokeWidth="2" />
 
 							<input
@@ -976,6 +978,7 @@
 									? `model-option-${selectedModelIdx}`
 									: undefined}
 								on:keydown={(e) => {
+									if (e.isComposing || e.keyCode === 229) return;
 									if (e.code === 'Enter') {
 										if (selectedModelIdx >= filteredItems.length) {
 											const target = downloadTargets[selectedModelIdx - filteredItems.length];
@@ -1021,8 +1024,8 @@
 								}}
 							/>
 
-							{#if modelFilterItems.length > 0 || (multipleEnabled && items.length > 0)}
-								<div class="flex min-w-0 shrink-0 items-center gap-0.5">
+							{#if modelFilterItems.length > 0 || (multipleEnabled && items.length > 0) || $user?.role === 'admin'}
+								<div class="flex min-w-0 shrink-0 items-center">
 									{#if multipleEnabled && items.length > 0}
 										<Tooltip content={$i18n.t('Compare')}>
 											<button
@@ -1062,6 +1065,25 @@
 											contentClass="min-w-36 model-selector-child-menu"
 											onChange={setModelFilter}
 										/>
+									{/if}
+
+									{#if $user?.role === 'admin'}
+										<Tooltip content={$i18n.t('Settings')}>
+											<button
+												type="button"
+												class="focus-ring flex h-[1.375rem] w-5 shrink-0 items-center justify-center rounded-lg transition-colors duration-100 {($settings?.highContrastMode ??
+												false)
+													? 'text-base-700 hover:bg-base-200 hover:text-base-900 dark:text-base-300 dark:hover:bg-base-800 dark:hover:text-base-100'
+													: 'text-base-500 hover:bg-base-50/40 hover:text-base-900 dark:text-base-400 dark:hover:bg-base-800/40 dark:hover:text-base-100'}"
+												aria-label={$i18n.t('Settings')}
+												on:click={() => {
+													show = false;
+													showSettings.set('admin:connections');
+												}}
+											>
+												<Cog6 className="size-3" />
+											</button>
+										</Tooltip>
 									{/if}
 								</div>
 							{/if}
@@ -1166,7 +1188,7 @@
 										role="option"
 										aria-selected={selectedModelIdx === filteredItems.length + targetIndex}
 										data-arrow-selected={selectedModelIdx === filteredItems.length + targetIndex}
-										class="flex h-8 w-full select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100 {selectedModelIdx ===
+										class="flex h-8 w-full select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100 {selectedModelIdx ===
 										filteredItems.length + targetIndex
 											? ($settings?.highContrastMode ?? false)
 												? 'bg-base-200 dark:bg-base-800'
@@ -1219,7 +1241,7 @@
 										role="option"
 										aria-selected={selectedModelIdx === filteredItems.length + targetIndex}
 										data-arrow-selected={selectedModelIdx === filteredItems.length + targetIndex}
-										class="focus-ring flex h-8 w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100 {($settings?.highContrastMode ??
+										class="focus-ring flex h-8 w-full cursor-pointer select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100 {($settings?.highContrastMode ??
 										false)
 											? 'hover:bg-base-200 dark:hover:bg-base-800'
 											: 'hover:bg-base-50/40 dark:hover:bg-base-800/40'} {selectedModelIdx ===
@@ -1256,7 +1278,7 @@
 								placement="top-start"
 							>
 								<div
-									class="flex h-8 w-full select-none items-center gap-2 rounded-xl px-2 text-left text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100"
+									class="flex h-8 w-full select-none items-center gap-2 rounded-xl px-2 text-start text-[0.8125rem] font-normal text-base-700 outline-hidden transition-colors duration-75 dark:text-base-100"
 								>
 									<Spinner className="size-3 shrink-0 text-base-400 dark:text-base-500" />
 									<div class="min-w-0 flex-1 truncate">
