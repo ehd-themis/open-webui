@@ -13,14 +13,15 @@ Everything is off unless the environment sets it:
 - RAG_FILE_MAX_INDEX_CHARS: extracted characters above which a chat upload is not indexed (0 = no limit).
 - RAG_FILE_UNINDEXED_EXTENSIONS: comma-separated extensions never extracted nor indexed (e.g. "zip,gz,tgz,7z").
 - RAG_FILE_UNINDEXED_NOTICE: the text the model gets instead; placeholders {name}, {id}, {size}, {chars}, {reason}.
-- RAG_FILE_INDEX_CONCURRENCY: chat uploads embedded at the same time (0 = no limit).
+- RAG_FILE_INDEX_CONCURRENCY: uploads embedded at the same time (0 = no limit). It covers the first pass of every
+  upload, knowledge ones included (they are embedded per file, then linked), not the knowledge link itself.
 
 Knowledge-base uploads are never affected: a knowledge base is meant to be indexed.
 """
 
 import asyncio
 import os
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager
 
 DEFAULT_NOTICE = (
     'The file "{name}" (id {id}, {size}) was not indexed: {reason}. '
@@ -104,8 +105,7 @@ async def index_slot(enabled: bool = True):
     global _semaphore
     limit = _int_env('RAG_FILE_INDEX_CONCURRENCY')
     if not enabled or not limit:
-        with nullcontext():
-            yield
+        yield
         return
     if _semaphore is None:
         _semaphore = asyncio.Semaphore(limit)
