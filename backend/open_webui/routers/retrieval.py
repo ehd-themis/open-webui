@@ -46,6 +46,7 @@ from open_webui.config import (
     UPLOAD_DIR,
 )
 from open_webui.constants import ERROR_MESSAGES
+from open_webui.retrieval import unindexed
 from open_webui.env import (
     AIOHTTP_CLIENT_ALLOW_REDIRECTS,
     AIOHTTP_CLIENT_SESSION_SSL,
@@ -1746,6 +1747,9 @@ async def index_file(
             else:
                 await _validate_collection_access([collection_name], user, access_type='write')
             collection_names = [collection_name]
+            # Hermes fork: why this chat upload is stored without vectors (see retrieval/unindexed.py).
+            unindexed_reason = None
+            unindexed_chars = None
 
             if form_data.content:
                 # Update the content in the file
@@ -1782,6 +1786,11 @@ async def index_file(
                     collection_name=file_collection_name, filter={'file_id': file.id}
                 )
                 stored_content = (file.data or {}).get('content')
+                if (file.data or {}).get('unindexed'):
+                    raise ValueError(
+                        f'{file.filename} was too large to index when it was attached to a chat; '
+                        'upload it to the knowledge base directly'
+                    )
 
                 if has_vector_results(file_result):
                     # Normal path: reuse the already-processed per-file chunks.
@@ -1815,7 +1824,10 @@ async def index_file(
                 # Process the file and save the content
                 # Usage: /files/
                 file_path = file.path
-                if file_path:
+                unindexed_reason = unindexed.extension_reason(file.filename, file.meta)
+                if unindexed_reason:
+                    docs = []
+                elif file_path:
                     file_path = await asyncio.to_thread(Storage.get_file, file_path)
                     loader = build_loader_from_config(config)
                     loader.user = user
@@ -1855,6 +1867,14 @@ async def index_file(
                         )
                     ]
                 text_content = ' '.join([doc.page_content for doc in docs])
+                if not unindexed_reason:
+                    unindexed_reason = unindexed.size_reason(len(text_content), file.meta)
+                    unindexed_chars = len(text_content) if unindexed_reason else None
+                if unindexed_reason:
+                    log.info('file %s (%s) not indexed: %s', file.id, file.filename, unindexed_reason)
+                    text_content = unindexed.notice(
+                        file.id, file.filename, file.meta, unindexed_reason, unindexed_chars
+                    )
 
             log.debug('text_content: %s', text_content)
             await Files.update_file_data_by_id(
@@ -1864,7 +1884,14 @@ async def index_file(
             )
             hash = calculate_sha256_string(text_content)
 
-            if config['rag.bypass_embedding_and_retrieval']:
+            if unindexed_reason:
+                await Files.update_file_data_by_id(
+                    file.id,
+                    {'unindexed': unindexed_reason, 'unindexed_chars': unindexed_chars},
+                    db=db,
+                )
+
+            if config['rag.bypass_embedding_and_retrieval'] or unindexed_reason:
                 await Files.update_file_hash_by_id(file.id, hash, db=db)
                 await publish_event(
                     request,
@@ -1889,20 +1916,21 @@ async def index_file(
                     # External embedding API takes time (5-60s+).
                     # Subsequent updates use fresh async sessions.
                     result = True
-                    for name in collection_names:
-                        result = await save_docs_to_vector_db(
-                            request,
-                            docs=docs,
-                            collection_name=name,
-                            config=config,
-                            metadata={
-                                'file_id': file.id,
-                                'name': file.filename,
-                                'hash': hash,
-                            },
-                            add=(True if form_data.collection_name else False),
-                            user=user,
-                        )
+                    async with unindexed.index_slot(enabled=form_data.collection_name is None):
+                        for name in collection_names:
+                            result = await save_docs_to_vector_db(
+                                request,
+                                docs=docs,
+                                collection_name=name,
+                                config=config,
+                                metadata={
+                                    'file_id': file.id,
+                                    'name': file.filename,
+                                    'hash': hash,
+                                },
+                                add=(True if form_data.collection_name else False),
+                                user=user,
+                            )
                     log.debug('added %s items to collection %s', len(docs), collection_name)
 
                     if result:
