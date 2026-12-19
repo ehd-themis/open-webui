@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getContext, onMount } from 'svelte';
+	import { getAccessToken } from '$lib/stores/session';
 	import { toast } from 'svelte-sonner';
 
 	import {
@@ -64,8 +65,8 @@
 		try {
 			keys =
 				(userId
-					? await getApiKeysByUserId(localStorage.token, userId)
-					: await getApiKeys(localStorage.token)) ?? [];
+					? await getApiKeysByUserId(getAccessToken(), userId)
+					: await getApiKeys(getAccessToken())) ?? [];
 		} catch (error) {
 			toast.error(errorText(error));
 			keys = [];
@@ -78,7 +79,7 @@
 		if (!name || busy) return;
 		busy = true;
 		try {
-			const created = await createApiKey(localStorage.token, name, newExpiryDays);
+			const created = await createApiKey(getAccessToken(), name, newExpiryDays);
 			revealed = { name: created.name ?? name, key: created.key };
 			newName = '';
 			newExpiryDays = null;
@@ -98,8 +99,8 @@
 		busy = true;
 		try {
 			const rotated = userId
-				? await rotateApiKeyByUserId(localStorage.token, userId, target.id)
-				: await rotateApiKey(localStorage.token, target.id);
+				? await rotateApiKeyByUserId(getAccessToken(), userId, target.id)
+				: await rotateApiKey(getAccessToken(), target.id);
 			revealed = { name: rotated.name ?? $i18n.t('Default key'), key: rotated.key };
 			toast.success($i18n.t('API Key rotated.'));
 			await load();
@@ -116,9 +117,9 @@
 		busy = true;
 		try {
 			if (userId) {
-				await deleteApiKeyByUserId(localStorage.token, userId, target.id);
+				await deleteApiKeyByUserId(getAccessToken(), userId, target.id);
 			} else {
-				await deleteApiKey(localStorage.token, target.id);
+				await deleteApiKey(getAccessToken(), target.id);
 			}
 			toast.success($i18n.t('API Key deleted.'));
 			await load();
@@ -134,7 +135,7 @@
 		if (!userId || busy) return;
 		busy = true;
 		try {
-			await deleteUserAPIKeyById(localStorage.token, userId);
+			await deleteUserAPIKeyById(getAccessToken(), userId);
 			revealed = null;
 			toast.success($i18n.t('API Key deleted.'));
 			await load();
